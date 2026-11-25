@@ -105,4 +105,26 @@ class Util {
     return  array_reduce($arr, fn($a, $item) => 
             [...$a, $fixValue, $item], []);
   }
+
+  // Create an ID from Hungarian characters to English with a separator
+  public static function createIdFromHuToEn(string $str, string $sep='_', ?int $len=null): string {
+      
+    $str = trim($str);
+    if ($str === '') return '';
+    $str = mb_strtolower($str, 'UTF-8');
+
+    static $conv = [
+      'á' => 'a', 'é' => 'e', 'í' => 'i',
+      'ó' => 'o', 'ö' => 'o', 'ő' => 'o',
+      'ú' => 'u', 'ü' => 'u', 'ű' => 'u',
+    ];
+
+    $str    = strtr($str, $conv);
+    $words  = preg_split('/\s+/u', $str, -1, PREG_SPLIT_NO_EMPTY);
+
+    if (!is_null($len) && $len > 0)
+      $words = array_slice($words, 0, $len);
+
+    return implode($sep, $words);
+  }
 }
