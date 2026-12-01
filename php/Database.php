@@ -82,7 +82,7 @@ class Database {
       );
       
     } catch (Exception $e) {
-        Util::setError("Unable to connect to MySQL server: " . $e->getMessage());
+      Util::setError($e->getMessage());
     }
   }
 
@@ -105,12 +105,12 @@ class Database {
     $values = " VALUES " . str_repeat("($values),", $count - 1) . "($values);";
     
     // Return result 
-    return "INSERT INTO `$tblName` $query$values";
+    return "INSERT INTO `$tblName` $query$values ";
   }
 
   // Preparate sql command UPDATE
   public function preparateUpdate(string $tblName, array $fields, 
-                                array|string|null $filter = null): ?string {
+                                  array|string|null $filter = null): ?string {
 
     // Check parameters
     if (empty($tblName = trim($tblName)) || empty($fields)) return null;
@@ -130,7 +130,7 @@ class Database {
     }
     
     // Return result 
-    return "UPDATE `$tblName` SET " . implode(", ", $result);
+    return "UPDATE `$tblName` SET " . implode(", ", $result) . " ";
   }
 
   // Execute
@@ -145,7 +145,11 @@ class Database {
       $type = $this->getType($query, $type);
 
       // Check parameters
-      if (!is_null($params) && !is_array($params)) $params = [$params];
+      if (!is_null($params)) {
+        if (!is_array($params)) $params = [$params];
+        if (str_contains($query, "?") && Util::isAssocArray($params))
+          $params = array_values($params);
+      }
       
       try {
 

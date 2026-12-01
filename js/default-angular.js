@@ -4,8 +4,7 @@
 
   // Application module
   angular.module('customAppModuleName', [
-    'ui.router',
-    'app.common'
+    'ui.router'
   ])
 
 	// Custum filter

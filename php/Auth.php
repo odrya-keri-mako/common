@@ -4,34 +4,42 @@ declare(strict_types=1);
 
 class Auth {
 
+  // Allowed session user properties (project-independent)
+  public const USER_KEYS = [
+    'id', 'type', 'img_name', 'gender',
+    'name', 'prefix_name', 'first_name',
+    'middle_name', 'last_name', 'postfix_name'
+  ];
+
   // Login
   public static function set(array $user): bool {
 
+    // Get required data
+    $user = array_intersect_key($user, array_flip(self::USER_KEYS));
+
     // Check required data
-    if (!isset($user['id'], $user['type']) ||
-        !is_numeric($user['id']) || 
-        (int)$user['id'] <= 0 ||
-        !is_string($user['type']) || 
-        !$user['type']) {
+    $id = $user['id'] ?? null;
+    $type = $user['type'] ?? null;
+
+    if ((!is_int($id) && !is_string($id)) ||
+        filter_var($id, FILTER_VALIDATE_INT, [
+          'options' => ['min_range' => 1]
+        ]) === false ||
+        !is_string($type) ||
+        trim($type) === '') {
       self::logout();
       return false;
     }
 
     // Create new session identifier
-    session_regenerate_id(true);
+    if (!session_regenerate_id(true))
+      return false;
 
-    // If a password property exists, delete it.
-    unset(
-      $user['password'],
-      $user['password_hash'],
-      $user['token']
-    );
-
-    // Convert to integer
-    $user['id'] = (int)$user['id'];
-
-    // Set user
+    // Convert and set
+    $user['id']   = (int)$user['id'];
+    $user['type'] =  mb_strtoupper(trim($user['type']), 'UTF-8');
     $_SESSION['user'] = $user;
+
     return true;
   }
 
@@ -65,6 +73,16 @@ class Auth {
     return self::getProp('type');
   }
 
+  // Check user type
+  public static function hasType(string $type): bool {
+    return self::getType() === $type;
+  }
+
+  // Check user is administrator
+  public static function isAdmin(): bool {
+    return self::hasType('A');
+  }
+
   // Get user name
   public static function getName(): string|array|null {
     if (!self::isLoggedIn()) return null;
@@ -81,16 +99,6 @@ class Auth {
     return $result;
   }
 
-  // Check user type
-  public static function hasType(string $type): bool {
-    return self::getType() === $type;
-  }
-
-  // Check user is administrator
-  public static function isAdmin(): bool {
-    return self::hasType('A');
-  }
-
   // Logout
   public static function logout(): void {
     unset($_SESSION['user']);
@@ -98,29 +106,27 @@ class Auth {
       session_regenerate_id(true);
   }
 
-  // Destroy all session data
-  public static function destroySession(): void {
+  // Destroy all session data and report success
+  public static function destroySession(): bool {
 
     $_SESSION = [];
 
-    if (session_status() === PHP_SESSION_ACTIVE) {
+    if (session_status() !== PHP_SESSION_ACTIVE) return false;
 
-      // Delete session cookie
-      if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(
-          session_name(),
-          '',
-          time() - 42000,
-          $params['path'],
-          $params['domain'],
-          $params['secure'],
-          $params['httponly']
-        );
-      }
+    $ok = true;
 
-      // Destroy server-side session
-      session_destroy();
+    // Delete session cookie
+    if (ini_get('session.use_cookies')) {
+      $params = session_get_cookie_params();
+      unset($params['lifetime']);
+      $params['expires'] = time() - 3600;
+
+      $ok = setcookie(session_name(), '', $params);
+      unset($_COOKIE[session_name()]);
     }
+
+    // Always attempt to destroy the server-side session
+    $destroyed = session_destroy();
+    return $ok && $destroyed;
   }
 }

@@ -14,16 +14,35 @@ class Util {
     return self::$result["error"] !== null;
   }
 
-  // Set error
-  public static function setError(?string $msg = null, mixed &$toBeNull=null): void {
-    if (!is_null($toBeNull))  $toBeNull = null;
+  /**
+   * Set error
+   * 
+   *  Kód   Megnevezés	            Mikor használjuk?
+   *  400   Bad Request	            Hibás kérés vagy paraméter
+   *  401   Unauthorized	          Nincs érvényes bejelentkezés
+   *  403   Forbidden	              Nincs megfelelő jogosultság
+   *  404   Not Found	              Nem található a keresett erőforrás
+   *  405   Method Not Allowed	    Nem megfelelő HTTP-metódus
+   *  409   Conflict	              Például már létező e-mail-cím
+   *  422   Unprocessable Content	  Sikertelen adatvalidáció
+   *  429   Too Many Requests	      Túl sok kérés
+   *  500   Internal Server Error	  Általános szerveroldali hiba
+   *  503   Service Unavailable	    A szolgáltatás átmenetileg nem elérhető
+   */
+  public static function setError(
+    ?string $msg = null,
+    mixed &$toBeNull=null,
+    int $errorCode = 500, 
+  ): never {
+    $toBeNull = null;
+    http_response_code($errorCode);
     self::$result["error"] =  $msg && trim($msg) !== '' ? 
                               trim($msg) : "Unknown error!";
     self::setResponse();
   }
 
   // Set response
-  public static function setResponse(mixed $data = null): void {
+  public static function setResponse(mixed $data = null): never {
     self::$result["data"] = $data;
     echo self::jsonEncode(self::$result);
     exit(self::isError() ? 1 : 0);
@@ -58,7 +77,11 @@ class Util {
     $args = $_GET['data'] ?? $_POST['data'] ?? file_get_contents('php://input');
     $args = is_string($args) && ($args = trim($args)) !== '' ? $args : null;
     if (is_null($args)) return null;
-    return self::jsonDecode($args);
+    try {
+      return self::jsonDecode($args);
+    } catch (JsonException $e) {
+      self::setError('Invalid JSON format!', errorCode: 400);
+    }
   }
 
   // Merge two object/arrays
@@ -104,6 +127,26 @@ class Util {
   public static function prependToArray(array $arr, mixed $fixValue): array {
     return  array_reduce($arr, fn($a, $item) => 
             [...$a, $fixValue, $item], []);
+  }
+
+  // Require a same-origin AJAX POST for authentication endpoints
+  public static function requireAuthRequest(): void {
+    header('Cache-Control: no-store');
+    header('Content-Type: application/json; charset=UTF-8');
+
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+      header('Allow: POST');
+      self::setError('Method not allowed!', errorCode: 405);
+    }
+
+    if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
+      self::setError('Invalid request!', errorCode: 403);
+    }
+  }
+
+  // Get project URL path
+  public static function getProjectPath(): string {
+    return rtrim(dirname($_SERVER['SCRIPT_NAME'], 2), '/') . '/';
   }
 
   // Create an ID from Hungarian characters to English with a separator

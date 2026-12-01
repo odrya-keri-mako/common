@@ -12,6 +12,7 @@ class Env {
   // Singleton constructor
   private function __construct() {
     $this->set();
+    $this->setSession();
     $this->setError();
     $this->getApplicationPath();
     $this->setIncludePath();
@@ -34,10 +35,45 @@ class Env {
 
     ini_set('memory_limit', '-1');
     set_time_limit(0);
+  }
+
+  // Set session
+  private function setSession(): void {
 
     // Check session status
-    if (session_status() === PHP_SESSION_NONE)
-      session_start();
+    if (session_status() === PHP_SESSION_NONE) {
+
+      // Get project path
+      $path = Util::getProjectPath();
+
+      // Check HTTPS
+      $secure = !empty($_SERVER['HTTPS']) &&
+                $_SERVER['HTTPS'] !== 'off';
+
+      // Set unique session name
+      session_name('APP' . substr(hash('sha256', $path), 0, 20));
+
+      // Start session
+      session_start([
+        'use_strict_mode'  => true,
+        'use_only_cookies' => true,
+        'use_cookies'      => true,
+        'use_trans_sid'    => false,
+        'cookie_lifetime'  => 0,
+        'cookie_path'      => $path,
+        'cookie_domain'    => '',
+        'cookie_httponly'  => true,
+        'cookie_secure'    => $secure,
+        'cookie_samesite'  => 'Lax'
+      ]);
+
+      // Check debug session (command line execution)
+      if (PHP_SAPI === 'cli' &&
+          defined('DEBUG_SESSION_USER') &&
+          Util::isAssocArray(DEBUG_SESSION_USER)) {
+        $_SESSION['user'] = DEBUG_SESSION_USER;
+      }
+    }
   }
 
   // Set custom error reporting
@@ -71,7 +107,6 @@ class Env {
       E_USER_ERROR => "E_USER_ERROR",
       E_USER_WARNING => "E_USER_WARNING",
       E_USER_NOTICE => "E_USER_NOTICE",
-      E_STRICT => "E_STRICT",
       E_RECOVERABLE_ERROR => "E_RECOVERABLE_ERROR",
       E_DEPRECATED => "E_DEPRECATED",
       E_USER_DEPRECATED => "E_USER_DEPRECATED",
