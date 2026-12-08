@@ -49,6 +49,16 @@
           }
           return a;
         },
+        capitalize: (str, isLowerRest=true) => {
+          if (!util.isString(str)) return '';
+          str = str.trim();
+          if (!str) return '';
+          if (str.length === 1) return str.toLocaleUpperCase();
+          const [first, ...rest] = str;
+          const restStr = rest.join('');
+          return first.toLocaleUpperCase() + 
+                (isLowerRest ? restStr.toLocaleLowerCase() : restStr);
+        },
         pageId: (key=null) => {
           const normalize = value => `${value}`
                                       .normalize('NFD')
