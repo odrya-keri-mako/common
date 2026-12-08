@@ -35,7 +35,7 @@ class Util {
     int $errorCode = 500, 
   ): never {
     $toBeNull = null;
-    http_response_code($errorCode);
+    // http_response_code($errorCode);
     self::$result["error"] =  $msg && trim($msg) !== '' ? 
                               trim($msg) : "Unknown error!";
     self::setResponse();
