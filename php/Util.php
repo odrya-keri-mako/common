@@ -32,12 +32,17 @@ class Util {
   public static function setError(
     ?string $msg = null,
     mixed &$toBeNull=null,
-    int $errorCode = 500, 
+    int $errorCode = 500,
+    bool $isSetStatusCode = false 
   ): never {
+
     $toBeNull = null;
-    // http_response_code($errorCode);
+
     self::$result["error"] =  $msg && trim($msg) !== '' ? 
                               trim($msg) : "Unknown error!";
+    self::$result["error_code"] = $errorCode;
+    if ($isSetStatusCode) http_response_code($errorCode);
+    
     self::setResponse();
   }
 
@@ -136,11 +141,15 @@ class Util {
 
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
       header('Allow: POST');
-      self::setError('Method not allowed!', errorCode: 405);
+      self::setError('Method not allowed!', 
+                      errorCode: 405,
+                      isSetStatusCode: true);
     }
 
     if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
-      self::setError('Invalid request!', errorCode: 403);
+      self::setError('Invalid request!', 
+                      errorCode: 403,
+                      isSetStatusCode: true);
     }
   }
 

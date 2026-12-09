@@ -91,6 +91,66 @@ class Database {
     return strtoupper($type ?: strtok(trim(preg_replace('!\s+!', ' ', $query)), " "));
   }
 
+  // Get database name
+  public function getDbName(): string {
+    return $this->conn['dbname'];
+  }
+
+  // Check table exists
+  public function tableExists(string $tableName): bool {
+
+    $query = "SELECT 1
+                FROM `information_schema`.`TABLES`
+               WHERE `TABLE_SCHEMA` = ? AND 
+                     `TABLE_NAME` = ? AND 
+                     `TABLE_TYPE` = 'BASE TABLE'
+               LIMIT 1";
+    $result = $this->execute($query, [$this->getDbName(), $tableName]);
+    return !empty($result);
+  }
+
+  // Get table columns
+  public function getTableColumns(string $tableName): array {
+
+    $query = "SELECT `COLUMN_NAME` AS `name`,
+                     `DATA_TYPE` AS `type`,
+                     `COLUMN_TYPE` AS `column_type`,
+                     `IS_NULLABLE` AS `nullable`,
+                     `COLUMN_DEFAULT` AS `default`,
+                     `CHARACTER_MAXIMUM_LENGTH` AS `length`,
+                     `EXTRA` AS `extra`
+                FROM `information_schema`.`COLUMNS`
+               WHERE `TABLE_SCHEMA` = ? AND 
+                     `TABLE_NAME` = ?
+            ORDER BY `ORDINAL_POSITION`";
+
+    $result = $this->execute($query, [$this->getDbName(), $tableName]);
+
+    return array_column($result ?? [], null, 'name');
+  }
+
+  // Get table indexes
+  public function getTableIndexes(string $tableName): array {
+
+    $query = "SELECT `INDEX_NAME` AS `name`,
+                     `COLUMN_NAME` AS `column`,
+                     `NON_UNIQUE` AS `non_unique`,
+                     `SEQ_IN_INDEX` AS `sequence`,
+                     `SUB_PART` AS `sub_part`
+                FROM `information_schema`.`STATISTICS`
+               WHERE `TABLE_SCHEMA` = ? AND 
+                     `TABLE_NAME` = ?
+            ORDER BY `INDEX_NAME`, `SEQ_IN_INDEX`";
+
+    $rows = $this->execute($query, [$this->getDbName(), $tableName]);
+
+    $result = [];
+    foreach ($rows ?? [] as $row)
+      $result[$row['name']][] = $row;
+
+    return $result;
+  }
+
   // Preparate sql command INSERT
   public function preparateInsert(string $tblName, array $fields, 
                                 int $count = 1): ?string {
@@ -136,69 +196,71 @@ class Database {
   // Execute
   public function execute(string $query, 
                           mixed $params = null, 
-                          ?string $type = null): ?array {
+                          ?string $type = null): array|bool {
 
-      // Set result
-      $result = null;
+    // Check/Get query type
+    $type = $this->getType($query, $type);
 
-      // Check/Get query type
-      $type = $this->getType($query, $type);
+    // Check/Convert parameters
+    if (!is_null($params)) {
+      if (!is_array($params)) $params = [$params];
+      if (str_contains($query, "?") && Util::isAssocArray($params))
+        $params = array_values($params);
+    }
+    
+    try {
 
-      // Check parameters
-      if (!is_null($params)) {
-        if (!is_array($params)) $params = [$params];
-        if (str_contains($query, "?") && Util::isAssocArray($params))
-          $params = array_values($params);
-      }
-      
-      try {
+      // Prepare statement for execution and returns a statement object
+      $stmt = $this->dbHandle->prepare($query);
 
-        // Prepare statement for execution and returns a statement object
-        $stmt = $this->dbHandle->prepare($query);
+      // Executes a prepared statement
+      $success = $stmt->execute($params);
 
-        // Executes a prepared statement
-        $stmt->execute($params);
+      switch ($type) {
 
-        switch ($type) {
+        case "SELECT":
+        case "SHOW":
+        case "DESCRIBE":
+        case "DESC":
+        case "EXPLAIN":
 
-          case "SELECT":
+          // Return result
+          return $stmt->fetchAll();
 
-            // Get result
-            $result = $stmt->fetchAll();
+        case "INSERT":
+        case "UPDATE":
+        case "DELETE":
 
-            // Return result
-            return $result;
+          // Get affected rows
+          $result = ["affectedRows" => $stmt->rowCount()];
 
-          case "INSERT":
-          case "UPDATE":
-          case "DELETE":
+          // When query type is insert and successfully inserted data
+          if ($type === "INSERT" && $result["affectedRows"] > 0) {
 
-            // Get affected rows
-            $result = ["affectedRows" => $stmt->rowCount()];
+            // Get last inserted identifier (when autoincrement field exist)
+            $lastId = $this->dbHandle->lastInsertId();
 
-            // When query type is insert and successfully inserted data
-            if ($type === "INSERT" && $result["affectedRows"] > 0) {
+            // Check has value
+            if ($lastId !== false && (int)$lastId > 0) {
 
-              // Get last inserted identifier (when autoincrement field exist)
-              $lastId = $this->dbHandle->lastInsertId();
-
-              // Check has value
-              if ($lastId !== false) {
-
-                // Calculate first/last inserted identifier
-                $result["firstInsertId"] = (int) $lastId;
-                $result["lastInsertId" ] = $result["affectedRows"] + (int) $lastId - 1;
-              }
+              // Calculate first/last inserted identifier
+              $result["firstInsertId"]  = (int)$lastId;
+              $result["lastInsertId"]   = $result["affectedRows"] === 1
+                                          ? (int)$lastId : null;
             }
+          }
 
-            // Return result
-            return $result;
-        }
-      } catch (PDOException | Exception $e) {
-        Util::setError($e->getMessage());
+          // Return result
+          return $result;
+
+        default:
+
+          // Return result
+          return $success;
       }
-
-      // Return result
-      return null;
+    } catch (Exception $e) {
+      $this->dbHandle = null;
+      Util::setError($e->getMessage());
+    }
   }
 }
