@@ -26,6 +26,7 @@
     		isDate: checkedVar =>	util.getType(checkedVar) === 'date',
     		isArray: checkedVar =>	util.getType(checkedVar) === 'array',
         isObject: checkedVar =>	util.getType(checkedVar) === 'object',
+        isFunction: checkedVar =>	util.getType(checkedVar) === 'function',
         isJson: checkedVar => {
 					if (util.isString(checkedVar)) {
 							try       {return !util.isUndefined(JSON.parse(checkedVar));} 
@@ -102,6 +103,169 @@
 
       // Return utilities
       return util;
+    }
+  ])
+
+  // Form utilities
+  .factory('formUtil', [
+    () => {
+
+      // Default ignored input types
+      const ignoredTypes = [
+        'hidden', 'submit', 'reset', 'button', 'image'
+      ];
+
+      // Get input, select and textarea elements in DOM order
+      const getControls = (form) => {
+        if (!form?.elements) return [];
+
+        return Array.from(form.elements).filter(el =>
+          ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName));
+      };
+
+      // Check whether a field can be focused
+      const isAvailable = (el) => {
+        if (!el || el.isConnected === false || el.disabled ||
+            el.matches(':disabled') || ignoredTypes.includes(el.type) ||
+            !el.getClientRects().length) return false;
+
+        const visibility = window.getComputedStyle(el).visibility;
+        return visibility !== 'hidden' && visibility !== 'collapse';
+      };
+
+      // Get visible and enabled fields
+      const getFields = (form, extraIgnored = []) => {
+        const extras = typeof extraIgnored === 'string'
+          ? extraIgnored.split(/[,;]/).map(x => x.trim()).filter(Boolean)
+          : Array.isArray(extraIgnored) ? extraIgnored : [];
+
+        return getControls(form).filter(el =>
+          isAvailable(el) && !extras.includes(el.type));
+      };
+
+      // Get fields by name, including hidden/disabled controls for reset
+      const getNamedFields = (form, name) => {
+        return getControls(form).filter(el => el.name === name);
+      };
+
+      // Get AngularJS model controller
+      const getControl = (el) => {
+        return el ? angular.element(el).controller('ngModel') || null : null;
+      };
+
+      // Get radio group (same name and form)
+      const getRadioGroup = (el) => {
+        return el.name && el.form
+          ? getNamedFields(el.form, el.name).filter(x => x.type === 'radio')
+          : [el];
+      };
+
+      // Check field empty state
+      const isEmpty = (el) => {
+        if (!el) return true;
+        if (el.type === 'radio')
+          return !getRadioGroup(el).some(x => x.checked);
+        if (el.type === 'checkbox') return !el.checked;
+        if (el.type === 'select-multiple') return !el.selectedOptions.length;
+        return String(el.value ?? '').trim() === '';
+      };
+
+      // Check field invalid state (AngularJS or native validation)
+      const isInvalid = (el) => {
+        if (!el) return false;
+        return !!(getControl(el)?.$invalid ||
+                  el.classList.contains('ng-invalid') ||
+                  el.classList.contains('input-invalid') ||
+                  (el.validity && !el.validity.valid) ||
+                  el.getAttribute('aria-invalid') === 'true');
+      };
+
+      // Check field touched state
+      const isTouched = (el) => {
+        if (!el) return false;
+        const fields = el.type === 'radio' ? getRadioGroup(el) : [el];
+        return fields.some(x => !!getControl(x)?.$touched);
+      };
+
+      // Get language error key (does not translate the message)
+      const getErrorKey = (el, ctrl = getControl(el)) => {
+        if (!ctrl?.$invalid) return null;
+
+        const key = el.dataset.langErrorKey || 'field_invalid';
+
+        if (ctrl.$error.date || el.validity?.badInput) return key;
+        if (ctrl.$error.required) return 'field_required';
+        return key;
+      };
+
+      // Get first invalid AngularJS field (touched only by default)
+      const getFirstInvalid = (form, touchedOnly = true) => {
+        for (const el of getFields(form)) {
+          if (!el.name) continue;
+
+          const ctrl = getControl(el);
+          if (!ctrl?.$invalid || (touchedOnly && !isTouched(el))) continue;
+
+          return { element: el, key: getErrorKey(el, ctrl) };
+        }
+        return null;
+      };
+
+      // Focus a specific field (optional scrolling)
+      const focusElement = (el, scroll = true) => {
+        if (!isAvailable(el)) return null;
+
+        if (scroll) {
+          el.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+            inline: 'nearest'
+          });
+        }
+        el.focus({ preventScroll: true });
+        return el;
+      };
+
+      // Set focus: first invalid, first empty, or first field
+      const setFocus = (form, extraIgnored = [], scroll = true) => {
+        const fields = getFields(form, extraIgnored);
+        const target = fields.find(isInvalid) ||
+                       fields.find(isEmpty) || fields[0];
+        return focusElement(target, scroll);
+      };
+
+      // Reset field validation display, including all same-name controls
+      const resetFieldState = (form, name) => {
+        getNamedFields(form, name).forEach(el => {
+          const ctrl = getControl(el);
+          if (!ctrl) return;
+          ctrl.$setPristine();
+          ctrl.$setUntouched();
+        });
+      };
+
+      // Reset form state (does not change model values)
+      const resetFormState = (formCtrl) => {
+        if (!formCtrl) return;
+        formCtrl.$setPristine();
+        formCtrl.$setUntouched();
+      };
+
+      // Return form utilities
+      return {
+        getFields,
+        getNamedFields,
+        getControl,
+        isEmpty,
+        isInvalid,
+        isTouched,
+        getErrorKey,
+        getFirstInvalid,
+        focusElement,
+        setFocus,
+        resetFieldState,
+        resetFormState
+      };
     }
   ])
 
@@ -220,6 +384,180 @@
 
       // Return authorization
       return auth;
+    }
+  ])
+
+  // Language
+  .factory('lang', [
+    '$http',
+    '$q',
+    'util',
+    ($http, $q, util) => {
+
+      // Set language
+      let lang = {
+        id: null,
+        index: -1,
+        available: null,
+        data: null
+      };
+
+      // Get boostrap css link properties
+      const bsCss   = document.querySelector('#bootstrap-css');
+      const bsHref  = bsCss.getAttribute('href');
+      const bsPath  = bsHref.substring(0, bsHref.lastIndexOf('/') + 1);
+
+      // Initialize
+      const init = () => {
+
+        // Define defered object
+        const deferred = $q.defer();
+
+        // Check is allredy initialized
+        if (!lang.id) {
+
+          // Get/Check last language
+          let langId = util.localStorage('get', 'language');
+          if (!util.isString(langId) || !langId) langId = "en";
+          langId = langId.trim().toLowerCase();
+
+          // Get available languages
+          $http.get(`./assets/i18n/available.json`)
+          .then(response => {
+
+            // Check/Set available languages
+            lang.available = check([...response.data]);
+
+            // Set language
+            return set(langId);
+          })
+          .then(() => deferred.resolve(lang))
+          .catch(e => deferred.reject(e));
+        } else deferred.resolve(lang);
+
+        return deferred.promise;
+      };
+
+      // Check available languages
+      const check = (arr) => {
+
+        // Set default language
+        const defaultLang = {
+          id: "en",
+          name: "english",
+          local_name: "english",
+          img: "gbr",
+          valid: true
+        };
+
+        // Check available languages exist
+        if (!util.isArray(arr) || !arr.length) 
+          return [{ ...defaultLang }];
+
+        // Set default item of available languages
+        const defaultItem = {
+          id: "",
+          name: "",
+          local_name: "",
+          img: "",
+          valid: true
+        };
+
+        // Get default item keys
+        const allowedKeys = Object.keys(defaultItem);
+        
+        // Normalize available languages
+        const result = arr.reduce((a, item) => {
+          if (!util.isObject(item) || item.valid === false) return a;
+          const id = util.isString(item.id) ? item.id.trim().toLowerCase() : '';
+          if (!id) return a;
+          const normalized = Object.fromEntries(
+            allowedKeys.map((key) => [
+              key,
+              item[key] !== undefined ? item[key] : defaultItem[key]
+            ])
+          );
+          normalized.id = id;
+          a.push(normalized);
+          return a;
+        }, []);
+
+        // Check result
+        if (!result.length) return [{ ...defaultLang }];
+
+        // Return shorted by name
+        return result.sort((a, b) => 
+          String(a.name).localeCompare(String(b.name)));
+      };
+
+      // Set language
+      const set = (id) => {
+
+        // Define defered object
+        const deferred = $q.defer();
+
+        id = id.trim().toLowerCase();
+        lang.index = util.indexByKeyValue(lang.available, 'id', id);
+        if (lang.index === -1) {
+          lang.index = 0;
+          id = lang.available[lang.index].id;
+        }
+        lang.id = id;
+
+        // Set docunent language, and write direction
+        document.documentElement.lang = lang.id;
+        const rtlLanguages = ['ar', 'he', 'fa', 'ur'];
+        const langDir = rtlLanguages.includes(lang.id) ? 'rtl' : 'ltr';
+        document.documentElement.dir = langDir;
+
+        // Set needful Bootstrap stylesheet
+        const needHref = bsPath + (langDir === 'rtl' ? 
+                                  'bootstrap.rtl.min.css' : 
+                                  'bootstrap.min.css');
+        bsCss.setAttribute('href', needHref);
+
+        // Get language data
+        $http.get(`./assets/i18n/${id}.json`)
+        .then(response => {
+
+          // Set language data
+          lang.data = response.data;
+
+          // Save last chiced language
+          util.localStorage('set', 'language', id);
+
+          // Check/Set document title
+          if (util.isObjectHasKey(lang.data, 'document_title'))
+            document.title = lang.data.document_title;
+          deferred.resolve();
+        })
+        .catch(e => deferred.reject(e));
+
+        return deferred.promise;
+      };
+
+      // Get language
+      const get = () => lang;
+
+      // Get property
+      const prop = (key) => util.isObjectHasKey(lang, key) ? lang[key] : null
+
+      // Get name order rule
+      const rule = () => {
+        const eastOrder = ['hu', 'zh', 'ja', 'ko', 'vi', 'km'];
+        if (eastOrder.includes(lang.id))
+              return ["prefix", "last", "first", "middle", "postfix"];
+        else  return ["prefix", "first", "middle", "last", "postfix"];
+      };
+
+      // Return
+      return {
+        init,
+        set,
+        get,
+        rule,
+        prop
+      };
     }
   ])
 

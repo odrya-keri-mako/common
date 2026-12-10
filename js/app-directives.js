@@ -2,11 +2,11 @@
 
   'use strict';
 
-  // Boostrap module
+  // Application directives module
   angular.module('app.directives', [])
 
   // Remove focus warning when Bootstrap modal closes
-  .directive('ngBsHideModal', [
+  .directive('cmnBsHideModal', [
     () => {
       return {
         restrict: 'A',
@@ -36,44 +36,405 @@
     }
   ])
 
-  // Jump to the first invalid input field
-  .directive('ngFocusFirstInvalid', [
+  // Common form handling
+  .directive('cmnForm', [
     '$timeout',
-    ($timeout) => ({
-      restrict: 'A',
-      require: 'form',
-      link: (scope, element, attrs, form) => {
+    'formUtil',
+    function($timeout, formUtil) {
+      return {
+        restrict: 'A',
+        require: ['form', 'cmnForm'],
 
-        // Set focus
-        const focus = () => {
-          $timeout(() => {
-            const inputs = element[0].querySelectorAll(
-              `input:not([type="hidden"]):not([disabled]), 
-               select:not([disabled]), 
-               textarea:not([disabled])`
-            );
+        // Each form gets its own controller (no isolated scope)
+        controller: [function() {
+          this.error = null;
+        }],
 
-            const input = [...inputs].find(element => {
-              const control = form[element.name];
-              return control && control.$invalid;
-            });
+        link: (scope, element, attrs, controllers) => {
 
-            input?.focus();
-          });
-        };
+          // Get DOM element, AngularJS FormController and directive controller
+          const [form, api] = controllers;
+          const formElement = element[0];
+          const modal = formElement.closest('.modal');
 
-        // Get modal element
-        const modal = element[0].closest('.modal');
+          // Read optional settings
+          const autofocus = attrs.cmnFormAutofocus === '' ||
+                            attrs.cmnFormAutofocus === 'true';
+          const focusScroll = attrs.cmnFormFocusScroll === 'true';
+          const delay = Math.max(0, Number(attrs.cmnFormFocusDelay) || 0);
+          const mode = ['touched', 'submitted', 'always']
+                        .includes(attrs.cmnFormErrorMode)
+                        ? attrs.cmnFormErrorMode : 'touched';
 
-        // Set focus when modal is shown
-        modal?.addEventListener('shown.bs.modal', focus);
+          // Expose the form-specific API through the FormController
+          form.cmn = api;
 
-        // Cleanup
-        scope.$on('$destroy', () => {
-          modal?.removeEventListener('shown.bs.modal', focus);
-        });
+          // Focus first invalid, first empty or first available field
+          api.focus = (scroll = true, extraIgnored = []) =>
+            formUtil.setFocus(formElement, extraIgnored, scroll);
+
+          // Focus a field by name
+          api.focusField = (name, scroll = true) =>
+            formUtil.focusElement(formUtil.getFields(formElement)
+                                  .find(el => el.name === name), scroll);
+
+          // Focus the field shown in the error message
+          api.focusError = () => formUtil.focusElement(api.error?.element);
+
+          // Check validation state (including radio groups)
+          api.isFieldInvalid = (name) =>
+            formUtil.getNamedFields(formElement, name).some(el =>
+              !el.matches(':disabled') &&
+              !!formUtil.getControl(el)?.$invalid && shouldShow(el));
+
+          // Reset validation state without changing model values
+          api.resetFieldState = (name) =>
+            formUtil.resetFieldState(formElement, name);
+          api.resetFormState = () => formUtil.resetFormState(form);
+
+          // Decide when validation errors may be shown
+          const shouldShow = (el) => mode === 'always' ||
+            (mode === 'submitted' ? form.$submitted : formUtil.isTouched(el));
+
+          // Get first invalid field using the same display policy
+          const getError = () => {
+            if (mode === 'submitted' && !form.$submitted) return null;
+            return formUtil.getFirstInvalid(formElement, mode === 'touched');
+          };
+
+          // Watch the first error; compare only stable values
+          const unwatch = scope.$watchCollection(
+            () => {
+              const error = getError();
+              return error ? [error.element, error.key, error.element.name] : [];
+            },
+            ([element, key, name]) => {
+              api.error = element ? { element, key, name } : null;
+            }
+          );
+
+          // Manage the initial focus timer
+          let focusTimer = null;
+          const cancelFocus = () => {
+            if (focusTimer) $timeout.cancel(focusTimer);
+            focusTimer = null;
+          };
+          const scheduleFocus = () => {
+            cancelFocus();
+            focusTimer = $timeout(() => {
+              focusTimer = null;
+              api.focus(focusScroll);
+            }, delay);
+          };
+
+          // Wait until a Bootstrap modal is shown before focusing its form
+          const onShown = (event) => {
+            if (event.target === modal) scheduleFocus();
+          };
+          const onHide = (event) => {
+            if (event.target === modal) cancelFocus();
+          };
+          if (autofocus) {
+            if (modal) {
+              modal.addEventListener('shown.bs.modal', onShown);
+              modal.addEventListener('hide.bs.modal', onHide);
+              if (modal.classList.contains('show')) scheduleFocus();
+            } else scheduleFocus();
+          }
+
+          // Cleanup when the form or its scope is destroyed
+          let destroyed = false;
+          const cleanup = () => {
+            if (destroyed) return;
+            destroyed = true;
+            cancelFocus();
+            unwatch();
+            modal?.removeEventListener('shown.bs.modal', onShown);
+            modal?.removeEventListener('hide.bs.modal', onHide);
+            if (form.cmn === api) delete form.cmn;
+            api.error = null;
+            element.off('$destroy', cleanup);
+            offDestroy();
+          };
+          const offDestroy = scope.$on('$destroy', cleanup);
+          element.on('$destroy', cleanup);
+        }
+      };
+    }
+  ])
+
+  // Common form error display
+  .directive('cmnFormError', [
+    () => ({
+      restrict: 'E',
+      require: '^^cmnForm',
+      scope: {},
+      template: `<div class="input-error-container d-flex my-2 px-4
+                             align-items-center justify-content-between"
+                      ng-class="{'invisible': !formUi.error}">
+                   <div class="d-flex align-items-center pe-3">
+                     <i class="fa-solid fa-triangle-exclamation
+                               fa-xl me-3 text-danger"
+                        aria-hidden="true"></i>
+                     <p class="text-danger text-capitalize-first mb-0">
+                       {{ $root.lang.data[formUi.error.name] }}:
+                       {{ $root.lang.data[formUi.error.key] }}
+                     </p>
+                   </div>
+                   <button type="button"
+                           class="bg-transparent text-warning border-0
+                                  p-0 m-0 cmn-form-error-jump"
+                           tabindex="-1"
+                           cmn-bs-lang-tooltip
+                           data-bs-toggle="tooltip"
+                           data-bs-placement="top"
+                           data-bs-custom-class="custom-tooltip"
+                           data-bs-title="{{ $root.lang.data['jump_to_element'] }}"
+                           ng-attr-aria-label="{{ $root.lang.data['jump_to_element'] }}"
+                           ng-disabled="!formUi.error"
+                           ng-click="formUi.focusError()">
+                     <i class="fa-solid fa-circle-arrow-up fa-xl"
+                        aria-hidden="true"></i>
+                   </button>
+                 </div>`,
+      link: (scope, element, attrs, formUi) => {
+        // Use parent cmnForm controller
+        scope.formUi = formUi;
       }
     })
-  ]);
+  ])
+
+  // Bootstrap language tooltip
+  .directive('cmnBsLangTooltip', [
+    function() {
+      return {
+        restrict: 'A',
+        link: function(scope, element, attrs) {
+
+          // Watch data-bs-title changes
+          attrs.$observe('bsTitle', function(newValue) {
+            if (newValue) {
+              const existingTooltip = bootstrap.Tooltip.getInstance(element[0]);
+              if (existingTooltip)
+                    existingTooltip.setContent({ '.tooltip-inner': newValue });
+              else  new bootstrap.Tooltip(element[0]);
+            }
+          });
+
+          // Remove tooltip on destroy
+          scope.$on('$destroy', function() {
+            const tooltip = bootstrap.Tooltip.getInstance(element[0]);
+            if (tooltip) tooltip.dispose();
+          });
+        }
+      };
+    }
+  ])
+  
+  // Bootstrap auto close navbar
+  .directive('cmnBsAutoCloseNavbar', [
+    '$transitions',
+    function($transitions) {
+      return {
+        restrict: 'A',
+        link: function(scope, element) {
+
+          // Get elements
+          const collapse = element[0];
+          const navbar = collapse.closest('.navbar');
+
+          // Bootstrap collapse instance initialization
+          const bsCollapse = bootstrap.Collapse.getOrCreateInstance(
+            collapse, { toggle: false }
+          );
+
+          // Close navbar
+          const closeNavbar = () => {
+            if (collapse.classList.contains('show'))
+              bsCollapse.hide();
+          };
+
+          // Close on successful state change
+          const deregisterTransition =
+            $transitions.onSuccess({}, closeNavbar);
+
+          // Close on outside click
+          const outsideClick = (event) => {
+            if (navbar && !navbar.contains(event.target))
+              closeNavbar();
+          };
+
+          // Add listener
+          document.addEventListener('click', outsideClick);
+
+          // Cleanup
+          scope.$on('$destroy', () => {
+            document.removeEventListener('click', outsideClick);
+            deregisterTransition();
+            bsCollapse.dispose();
+          });
+        }
+      };
+    }
+  ])
+  
+  // Language selection
+  .directive('cmnLangSelection', [
+    'util',
+    function(util) {
+
+			// Controller
+			const langSelectionController = [
+        '$rootScope',
+				'$scope',
+        'lang',  
+				function($rootScope, $scope, lang) {
+					console.log('Language selection controller...');
+
+          // Set scope methods
+          $scope.methods = {
+
+            // Change language
+            changeLanguage: (id) => {
+              lang.set(id)
+              .then(() => { $rootScope.lang = lang.get(); })
+              .catch(e => console.error(e));
+            }
+          };
+				}
+			];
+
+      return {
+				restrict: 'EA',
+        replace: true,
+				scope: {
+          imgPath: "@?"
+        },
+				controller: langSelectionController,
+				template:`<li class="nav-item rounded dropdown dropdown-animation" 
+                      ng-show="$root.lang.available && $root.lang.available.length > 1">
+                    <button class="nav-link dropdown-toggle text-capitalize-first
+                                   d-flex align-items-center"
+                            type="button"
+                            data-bs-toggle="dropdown"
+                            aria-expanded="false">
+                      <img class="me-2"
+                           ng-if="$root.lang.available[$root.lang.index].img"
+                           ng-src="{{imgPath}}{{$root.lang.available[$root.lang.index].img}}.png"
+                           alt="flag"
+                           height="22">
+                      <span class="d-inline-block text-capitalize-first me-1"
+                            ng-attr-lang="{{ $root.lang.id }}">
+                        {{ $root.lang.available[$root.lang.index].local_name }}
+                      </span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end bg-body-tertiary">
+                      <li ng-repeat="x in $root.lang.available track by x.id"
+                          ng-if="x.id !== $root.lang.id">
+                        <button class="dropdown-item
+                                      d-flex align-items-center"
+                                type="button"
+                                ng-click="methods.changeLanguage(x.id)">
+                          <img class="me-2"
+                               ng-if="x.img"
+                               ng-src="{{imgPath}}{{x.img}}.png"
+                               alt="flag"
+                               height="22">
+                          <span class="d-inline-block text-capitalize-first"
+                                ng-attr-lang="{{ x.id }}">
+                            {{ x.name }}
+                          </span>
+                          <span class="ms-1"
+                                ng-if="x.name !== x.local_name">
+                            ({{ x.local_name }})
+                          </span>
+                        </button>
+                      </li>
+                    </ul>
+                  </li>`,
+
+				// Compile 
+				compile: () => {
+					
+					return {
+						
+						// Pre-link
+						pre: (scope) => {
+              if (!util.isObjectHasKey(scope, 'imgPath') ||
+                  !util.isString(scope.imgPath))
+                scope.imgPath = "../common/media/image/countries/";
+						}
+					};
+				}
+			};
+		}
+	])
+  
+  // Change theme
+  .directive('cmnChangeTheme', [
+    'util',
+    function(util) {
+
+			// Controller
+			const changeThemeController = [
+        '$rootScope',
+				'$scope',
+				function($rootScope, $scope) {
+					console.log('Change theme controller...');
+
+          // Set scope methods
+          $scope.methods = {
+
+            // Toggle theme
+            toggleTheme: () => {
+              $rootScope.theme = $rootScope.theme === "dark" ? "light" : "dark";
+              util.localStorage('set', $scope.localStorageKey, $rootScope.theme);
+              if (util.isFunction($scope.callback))
+                $scope.callback();
+            },
+          };
+				}
+			];
+
+      return {
+				restrict: 'EA',
+        replace: true,
+				scope: {
+          localStorageKey: "@?",
+          callback: "&?"
+        },
+				controller: changeThemeController,
+				template:`<li class="nav-item rounded text-small-caps">
+                    <button class="nav-link"
+                            type="button"
+                            ng-click="methods.toggleTheme()">
+                      <i class="fa-solid me-1 me-md-0"
+                         ng-class="{'fa-sun text-warning': $root.theme === 'dark',
+                                    'fa-moon': $root.theme === 'light'}">
+                      </i>
+                      <span class="d-inline-block d-md-none text-capitalize-first">
+                        {{ $root.lang.data['appearance'] }}
+                      </span>
+                    </button>
+                  </li>`,
+
+				// Compile 
+				compile: () => {
+					
+					return {
+						
+						// Pre-link
+						pre: (scope) => {
+              if (!util.isObjectHasKey(scope, 'localStorageKey') ||
+                  !util.isString(scope.localStorageKey) ||
+                  scope.localStorageKey.trim() === '')
+                    scope.localStorageKey = "theme";
+              else  scope.localStorageKey = scope.localStorageKey.trim();
+						}
+					};
+				}
+			};
+		}
+	]);
 
 })(window, angular);
