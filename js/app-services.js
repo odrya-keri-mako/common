@@ -402,13 +402,14 @@
         data: null
       };
 
-      // Get boostrap css link properties
-      const bsCss   = document.querySelector('#bootstrap-css');
-      const bsHref  = bsCss.getAttribute('href');
-      const bsPath  = bsHref.substring(0, bsHref.lastIndexOf('/') + 1);
+      // Set default path for language files
+      let langPath = './assets/i18n/';
+
+      // Get bootstrap properties
+      const bsProp = getBs();
 
       // Initialize
-      const init = () => {
+      const init = (path=null) => {
 
         // Define defered object
         const deferred = $q.defer();
@@ -416,13 +417,16 @@
         // Check is allredy initialized
         if (!lang.id) {
 
+          // Set the path for language files
+          if (util.isString(path)) langPath = path.trim();
+
           // Get/Check last language
           let langId = util.localStorage('get', 'language');
           if (!util.isString(langId) || !langId) langId = "en";
           langId = langId.trim().toLowerCase();
 
           // Get available languages
-          $http.get(`./assets/i18n/available.json`)
+          $http.get(`${langPath}available.json`)
           .then(response => {
 
             // Check/Set available languages
@@ -510,14 +514,19 @@
         const langDir = rtlLanguages.includes(lang.id) ? 'rtl' : 'ltr';
         document.documentElement.dir = langDir;
 
-        // Set needful Bootstrap stylesheet
-        const needHref = bsPath + (langDir === 'rtl' ? 
-                                  'bootstrap.rtl.min.css' : 
-                                  'bootstrap.min.css');
-        bsCss.setAttribute('href', needHref);
+        // Check boostrap element exist
+        if (bsProp.el) {
+
+          // Set needful Bootstrap stylesheet
+          const needHref = bsProp.path + 'bootstrap' +
+                            (langDir === 'rtl' ? '.rtl' : '') +
+                            (bsProp.isMin ? '.min' : '') + '.css';
+          if (bsProp.el.getAttribute('href') !== needHref)
+            bsProp.el.setAttribute('href', needHref);
+        }
 
         // Get language data
-        $http.get(`./assets/i18n/${id}.json`)
+        $http.get(`${langPath}${id}.json`)
         .then(response => {
 
           // Set language data
@@ -548,6 +557,37 @@
         if (eastOrder.includes(lang.id))
               return ["prefix", "last", "first", "middle", "postfix"];
         else  return ["prefix", "first", "middle", "last", "postfix"];
+      };
+
+      // Get bootstrap properties
+      function getBs() {
+
+        // Set bootstrap default
+        const bsProp = {
+          el: null,
+          href: null,
+          path: null,
+          isMin: false
+        };
+
+        // Get bootstrap css link properties
+        const cssRegex = /^(?<path>.*\/)?bootstrap(?<rtl>\.rtl)?(?<min>\.min)?\.css(?:\?.*)?$/i;
+
+        // Serch included stylesheets
+        for (const el of document.querySelectorAll('link[rel="stylesheet"][href]')) {
+          const href = el.getAttribute('href');
+          const match = href.match(cssRegex);
+
+          // When found
+          if (match) {
+            bsProp.el      = el;
+            bsProp.href    = href;
+            bsProp.path    = match.groups.path || '';
+            bsProp.isMin   = Boolean(match.groups.min);
+            break;
+          }
+        }
+        return bsProp;
       };
 
       // Return

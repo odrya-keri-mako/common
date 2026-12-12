@@ -3,13 +3,13 @@ cmn-form-error {
   display: block;
 }
 cmn-form-error .input-error-container {
-  height: 3.5rem;
+  min-height: 1.6rem;
 }
 cmn-form-error .input-error-container > div {
   min-width: 0;
 }
 cmn-form-error .input-error-container p {
-  max-height: 3.5rem;
+  max-height: 3.2rem;
   overflow-y: auto;
   overflow-wrap: anywhere;
 }

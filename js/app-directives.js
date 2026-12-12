@@ -46,9 +46,11 @@
         require: ['form', 'cmnForm'],
 
         // Each form gets its own controller (no isolated scope)
-        controller: [function() {
-          this.error = null;
-        }],
+        controller: [
+          function() {
+            this.error = null;
+          }
+        ],
 
         link: (scope, element, attrs, controllers) => {
 
@@ -62,12 +64,37 @@
                             attrs.cmnFormAutofocus === 'true';
           const focusScroll = attrs.cmnFormFocusScroll === 'true';
           const delay = Math.max(0, Number(attrs.cmnFormFocusDelay) || 0);
-          const mode = ['touched', 'submitted', 'always']
-                        .includes(attrs.cmnFormErrorMode)
-                        ? attrs.cmnFormErrorMode : 'touched';
+
+          // Available control modes
+          const modes = ['touched', 'submitted', 'always', 'never'];
+
+          // Current control mode
+          let mode = modes.includes(attrs.cmnFormErrorMode) ? 
+                                    attrs.cmnFormErrorMode : 'touched';
 
           // Expose the form-specific API through the FormController
           form.cmn = api;
+
+          // Get available control modes
+          api.getModes = () => [...modes];
+
+          // Get current control mode
+          api.getMode = () => mode;
+
+          // Set control mode
+          api.setMode = (value) => {
+            if (!modes.includes(value)) return false;
+
+            mode = value;
+            return true;
+          };
+
+          // Validate
+          api.validate = () => {
+            form.$commitViewValue();
+            form.$setSubmitted();
+            return form.$valid === true;
+          };
 
           // Focus first invalid, first empty or first available field
           api.focus = (scroll = true, extraIgnored = []) =>
@@ -93,13 +120,24 @@
           api.resetFormState = () => formUtil.resetFormState(form);
 
           // Decide when validation errors may be shown
-          const shouldShow = (el) => mode === 'always' ||
-            (mode === 'submitted' ? form.$submitted : formUtil.isTouched(el));
+          const shouldShow = (el) => {
+            switch (mode) {
+              case 'always':    return true;
+              case 'never':     return false;
+              case 'submitted': return form.$submitted;
+              case 'touched':   return formUtil.isTouched(el);
+              default:          return false;
+            }
+          };
 
-          // Get first invalid field using the same display policy
+          // Get first invalid field
           const getError = () => {
-            if (mode === 'submitted' && !form.$submitted) return null;
-            return formUtil.getFirstInvalid(formElement, mode === 'touched');
+            if (mode === 'never') return null;
+            if (mode === 'submitted' && !form.$submitted)
+              return null;
+            return formUtil.getFirstInvalid(
+              formElement, mode === 'touched'
+            );
           };
 
           // Watch the first error; compare only stable values
@@ -169,7 +207,7 @@
       restrict: 'E',
       require: '^^cmnForm',
       scope: {},
-      template: `<div class="input-error-container d-flex my-2 px-4
+      template: `<div class="input-error-container d-flex m-0 p-0
                              align-items-center justify-content-between"
                       ng-class="{'invisible': !formUi.error}">
                    <div class="d-flex align-items-center pe-3">
