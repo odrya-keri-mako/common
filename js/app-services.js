@@ -200,7 +200,13 @@
 
       // Get first invalid AngularJS field (touched only by default)
       const getFirstInvalid = (form, touchedOnly = true) => {
-        for (const el of getFields(form)) {
+        // Prefer visible fields, but do not hide validation errors
+        // merely because a control cannot currently receive focus.
+        const visible = getFields(form);
+        const fields = [...visible, ...getControls(form).filter(el =>
+          !visible.includes(el) && !['submit', 'reset', 'button', 'image'].includes(el.type))];
+
+        for (const el of fields) {
           if (!el.name) continue;
 
           const ctrl = getControl(el);
@@ -254,6 +260,7 @@
       // Return form utilities
       return {
         getFields,
+        canFocus: isAvailable,
         getNamedFields,
         getControl,
         isEmpty,
@@ -407,39 +414,36 @@
 
       // Get bootstrap properties
       const bsProp = getBs();
+      let initPromise = null;
+      let requestId = 0;
+      let pendingCss = null;
 
       // Initialize
       const init = (path=null) => {
+        if (lang.id) return $q.when(lang);
+        if (initPromise) return initPromise;
 
-        // Define defered object
-        const deferred = $q.defer();
+        // Set the path for language files
+        if (util.isString(path) && path.trim())
+          langPath = path.trim().replace(/\/+$/, '') + '/';
 
-        // Check is allredy initialized
-        if (!lang.id) {
+        // Get last language (storage may be unavailable)
+        let langId = 'en';
+        try {
+          const savedId = util.localStorage('get', 'language');
+          if (util.isString(savedId) && savedId.trim())
+            langId = savedId.trim().toLowerCase();
+        } catch (e) { console.warn(e); }
 
-          // Set the path for language files
-          if (util.isString(path)) langPath = path.trim();
+        initPromise = $http.get(`${langPath}available.json`)
+        .then(response => {
+          lang.available = check(response.data);
+          return set(langId);
+        })
+        .then(() => lang)
+        .finally(() => { initPromise = null; });
 
-          // Get/Check last language
-          let langId = util.localStorage('get', 'language');
-          if (!util.isString(langId) || !langId) langId = "en";
-          langId = langId.trim().toLowerCase();
-
-          // Get available languages
-          $http.get(`${langPath}available.json`)
-          .then(response => {
-
-            // Check/Set available languages
-            lang.available = check([...response.data]);
-
-            // Set language
-            return set(langId);
-          })
-          .then(() => deferred.resolve(lang))
-          .catch(e => deferred.reject(e));
-        } else deferred.resolve(lang);
-
-        return deferred.promise;
+        return initPromise;
       };
 
       // Check available languages
@@ -494,55 +498,113 @@
           String(a.name).localeCompare(String(b.name)));
       };
 
+      // Prepare Bootstrap CSS without changing the active stylesheet
+      const prepareBs = (dir) => {
+        const active = bsProp.el;
+        const unchanged = {
+          promise: $q.when(),
+          commit: () => {},
+          cancel: () => {}
+        };
+        if (!active) return unchanged;
+
+        const href = bsProp.path + 'bootstrap' +
+                     (dir === 'rtl' ? '.rtl' : '') +
+                     (bsProp.isMin ? '.min' : '') + '.css' + bsProp.suffix;
+        if (active.getAttribute('href') === href) return unchanged;
+
+        // The new stylesheet is loaded but is not applied yet.
+        const deferred = $q.defer();
+        const next = active.cloneNode(false);
+        const media = active.getAttribute('media');
+        const elementId = active.getAttribute('id');
+        next.removeAttribute('id');
+        next.setAttribute('media', 'not all');
+        next.setAttribute('href', href);
+
+        const onLoad = () => deferred.resolve();
+        const onError = () => deferred.reject(new Error(`Cannot load CSS: ${href}`));
+        const cleanup = () => {
+          next.removeEventListener('load', onLoad);
+          next.removeEventListener('error', onError);
+        };
+        next.addEventListener('load', onLoad);
+        next.addEventListener('error', onError);
+        active.after(next);
+
+        return {
+          promise: deferred.promise,
+          commit: () => {
+            cleanup();
+            if (media === null) next.removeAttribute('media');
+            else next.setAttribute('media', media);
+            active.remove();
+            if (elementId !== null) next.setAttribute('id', elementId);
+            bsProp.el = next;
+            bsProp.href = href;
+          },
+          cancel: () => {
+            cleanup();
+            next.remove();
+            deferred.reject(new Error('CSS preparation cancelled'));
+          }
+        };
+      };
+
       // Set language
       const set = (id) => {
-
-        // Define defered object
-        const deferred = $q.defer();
+        if (!util.isString(id) || !lang.available?.length)
+          return $q.reject(new Error('Language is not initialized or invalid'));
 
         id = id.trim().toLowerCase();
-        lang.index = util.indexByKeyValue(lang.available, 'id', id);
-        if (lang.index === -1) {
-          lang.index = 0;
-          id = lang.available[lang.index].id;
+        let index = util.indexByKeyValue(lang.available, 'id', id);
+        if (index === -1) {
+          index = 0;
+          id = lang.available[index].id;
         }
-        lang.id = id;
 
-        // Set docunent language, and write direction
-        document.documentElement.lang = lang.id;
+        const currentRequest = ++requestId;
+        pendingCss?.cancel();
+        pendingCss = null;
+
         const rtlLanguages = ['ar', 'he', 'fa', 'ur'];
-        const langDir = rtlLanguages.includes(lang.id) ? 'rtl' : 'ltr';
-        document.documentElement.dir = langDir;
+        const dir = rtlLanguages.includes(id) ? 'rtl' : 'ltr';
+        const css = prepareBs(dir);
+        pendingCss = css;
 
-        // Check boostrap element exist
-        if (bsProp.el) {
-
-          // Set needful Bootstrap stylesheet
-          const needHref = bsProp.path + 'bootstrap' +
-                            (langDir === 'rtl' ? '.rtl' : '') +
-                            (bsProp.isMin ? '.min' : '') + '.css';
-          if (bsProp.el.getAttribute('href') !== needHref)
-            bsProp.el.setAttribute('href', needHref);
-        }
-
-        // Get language data
-        $http.get(`${langPath}${id}.json`)
+        // Load both resources in parallel; commit only if both succeed.
+        const dictionary = $http.get(`${langPath}${id}.json`)
         .then(response => {
+          if (!util.isObject(response.data) || !Object.keys(response.data).length)
+            throw new Error(`Invalid language dictionary: ${id}`);
+          return response.data;
+        });
 
-          // Set language data
-          lang.data = response.data;
+        // All loaded
+        return $q.all([dictionary, css.promise])
+        .then(([data]) => {
+          // Only the most recent request may change the active language.
+          if (currentRequest !== requestId) return;
 
-          // Save last chiced language
-          util.localStorage('set', 'language', id);
+          css.commit();
+          pendingCss = null;
+          lang.id = id;
+          lang.index = index;
+          lang.data = data;
+          document.documentElement.lang = id;
+          document.documentElement.dir = dir;
+          if (util.isObjectHasKey(data, 'document_title'))
+            document.title = data.document_title;
 
-          // Check/Set document title
-          if (util.isObjectHasKey(lang.data, 'document_title'))
-            document.title = lang.data.document_title;
-          deferred.resolve();
+          try { util.localStorage('set', 'language', id); }
+          catch (e) { console.warn(e); }
         })
-        .catch(e => deferred.reject(e));
-
-        return deferred.promise;
+        .catch(e => {
+          if (currentRequest !== requestId) return;
+          css.cancel();
+          pendingCss = null;
+          throw e;
+        });
       };
 
       // Get language
@@ -567,11 +629,13 @@
           el: null,
           href: null,
           path: null,
-          isMin: false
+          isMin: false,
+          suffix: ''
         };
 
         // Get bootstrap css link properties
-        const cssRegex = /^(?<path>.*\/)?bootstrap(?<rtl>\.rtl)?(?<min>\.min)?\.css(?:\?.*)?$/i;
+        const cssRegex = 
+              /^(?<path>.*\/)?bootstrap(?<rtl>\.rtl)?(?<min>\.min)?\.css(?:\?.*)?$/i;
 
         // Serch included stylesheets
         for (const el of document.querySelectorAll('link[rel="stylesheet"][href]')) {
@@ -584,6 +648,7 @@
             bsProp.href    = href;
             bsProp.path    = match.groups.path || '';
             bsProp.isMin   = Boolean(match.groups.min);
+            bsProp.suffix  = href.match(/\?.*$/)?.[0] || '';
             break;
           }
         }

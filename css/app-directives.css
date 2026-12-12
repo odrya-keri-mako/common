@@ -3,7 +3,7 @@ cmn-form-error {
   display: block;
 }
 cmn-form-error .input-error-container {
-  min-height: 1.6rem;
+  height: 3.2rem;
 }
 cmn-form-error .input-error-container > div {
   min-width: 0;

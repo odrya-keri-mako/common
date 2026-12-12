@@ -144,10 +144,11 @@
           const unwatch = scope.$watchCollection(
             () => {
               const error = getError();
-              return error ? [error.element, error.key, error.element.name] : [];
+              return error ? [error.element, error.key, error.element.name,
+                              formUtil.canFocus(error.element)] : [];
             },
-            ([element, key, name]) => {
-              api.error = element ? { element, key, name } : null;
+            ([element, key, name, canFocus]) => {
+              api.error = element ? { element, key, name, canFocus } : null;
             }
           );
 
@@ -229,7 +230,8 @@
                            data-bs-custom-class="custom-tooltip"
                            data-bs-title="{{ $root.lang.data['jump_to_element'] }}"
                            ng-attr-aria-label="{{ $root.lang.data['jump_to_element'] }}"
-                           ng-disabled="!formUi.error"
+                           ng-class="{'invisible': !formUi.error.canFocus}"
+                           ng-disabled="!formUi.error.canFocus"
                            ng-click="formUi.focusError()">
                      <i class="fa-solid fa-circle-arrow-up fa-xl"
                         aria-hidden="true"></i>
