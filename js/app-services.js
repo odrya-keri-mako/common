@@ -42,6 +42,21 @@
                                         )
                                       ) : {},
         indexByKeyValue: (a, k, v) => a.findIndex(o => o[k] === v),
+        checkPath: (checkedVar) => {
+          if (!util.isString(checkedVar) || !checkedVar.trim()) return './';
+          checkedVar = checkedVar.trim()
+                                .replace(/\\/g, '/')
+                                .replace(/\/+/g, '/');
+          if (checkedVar === '/') return '/';
+          if (checkedVar === '.' || checkedVar === '..') return `${checkedVar}/`;
+          if (!/^(\/|\.\.?\/)/.test(checkedVar))
+            checkedVar = `./${checkedVar}`;
+
+          const lastSegment = checkedVar.split('/').pop();
+          const isFile = /^[^.].*\.[a-zA-Z0-9]+$/.test(lastSegment);
+          if (isFile) return checkedVar.replace(/\/$/, '');
+          return checkedVar.endsWith('/') ? checkedVar : `${checkedVar}/`;
+        },
         shuffle: (arr) => {
           const a = [...arr];
           for (let i = a.length - 1; i > 0; i--) {
@@ -419,29 +434,38 @@
       let pendingCss = null;
 
       // Initialize
-      const init = (path=null) => {
+      const init = (path = null) => {
         if (lang.id) return $q.when(lang);
         if (initPromise) return initPromise;
 
         // Set the path for language files
-        if (util.isString(path) && path.trim())
-          langPath = path.trim().replace(/\/+$/, '') + '/';
+        if (util.isString(path))
+          langPath = util.checkPath(path);
 
-        // Get last language (storage may be unavailable)
+        // Get last language
         let langId = 'en';
+
         try {
           const savedId = util.localStorage('get', 'language');
           if (util.isString(savedId) && savedId.trim())
             langId = savedId.trim().toLowerCase();
         } catch (e) { console.warn(e); }
 
+        // Load available languages
         initPromise = $http.get(`${langPath}available.json`)
-        .then(response => {
-          lang.available = check(response.data);
+        .then(response => check(response.data))
+        .catch(e => {
+          console.warn('Cannot load available languages!');
+          return check();
+        })
+        .then(available => {
+          lang.available = available;
           return set(langId);
         })
         .then(() => lang)
-        .finally(() => { initPromise = null; });
+        .finally(() => {
+          initPromise = null;
+        });
 
         return initPromise;
       };
@@ -478,7 +502,7 @@
         const result = arr.reduce((a, item) => {
           if (!util.isObject(item) || item.valid === false) return a;
           const id = util.isString(item.id) ? item.id.trim().toLowerCase() : '';
-          if (!id) return a;
+          if (!id || a.some(x => x.id === id)) return a;
           const normalized = Object.fromEntries(
             allowedKeys.map((key) => [
               key,
@@ -553,56 +577,103 @@
 
       // Set language
       const set = (id) => {
-        if (!util.isString(id) || !lang.available?.length)
-          return $q.reject(new Error('Language is not initialized or invalid'));
 
+        // Check initialization and language ID
+        if (!util.isString(id) || !lang.available?.length)
+          return $q.reject(
+            new Error('Language is not initialized or invalid')
+          );
+
+        // Normalize language ID
         id = id.trim().toLowerCase();
+
+        // Get language index
         let index = util.indexByKeyValue(lang.available, 'id', id);
+
+        // Set default language if not found
         if (index === -1) {
-          index = 0;
+          index = util.indexByKeyValue(lang.available, 'id', 'en');
+          if (index === -1) index = 0;
           id = lang.available[index].id;
         }
 
+        // Cancel previous CSS preparation
         const currentRequest = ++requestId;
         pendingCss?.cancel();
         pendingCss = null;
 
+        // Get language direction
         const rtlLanguages = ['ar', 'he', 'fa', 'ur'];
         const dir = rtlLanguages.includes(id) ? 'rtl' : 'ltr';
+
+        // Prepare Bootstrap CSS
         const css = prepareBs(dir);
         pendingCss = css;
 
-        // Load both resources in parallel; commit only if both succeed.
+        // Load dictionary
         const dictionary = $http.get(`${langPath}${id}.json`)
         .then(response => {
-          if (!util.isObject(response.data) || !Object.keys(response.data).length)
-            throw new Error(`Invalid language dictionary: ${id}`);
-          return response.data;
+          return util.isObject(response.data)
+            ? response.data : null;
+        })
+        .catch(() => {
+          console.warn(`Cannot load language: ${id}!`);
+          return null;
         });
 
-        // All loaded
+        // When all loaded
         return $q.all([dictionary, css.promise])
         .then(([data]) => {
-          // Only the most recent request may change the active language.
+
+          // Ignore outdated requests
           if (currentRequest !== requestId) return;
 
+          // Check language data
+          if (!util.isObject(data)) {
+
+            // Keep the previous language
+            if (lang.id !== null) {
+              css.cancel();
+              pendingCss = null;
+              return lang;
+            }
+
+            // Allow initialization without dictionary
+            data = {};
+          }
+
+          // Activate Bootstrap CSS
           css.commit();
           pendingCss = null;
+
+          // Set language properties
           lang.id = id;
           lang.index = index;
           lang.data = data;
+
+          // Set document properties
           document.documentElement.lang = id;
           document.documentElement.dir = dir;
+
           if (util.isObjectHasKey(data, 'document_title'))
             document.title = data.document_title;
 
-          try { util.localStorage('set', 'language', id); }
-          catch (e) { console.warn(e); }
+          // Save selected language
+          try {
+            util.localStorage('set', 'language', id);
+          } catch (e) { console.warn(e); }
+
+          return lang;
         })
         .catch(e => {
+
+          // Ignore outdated requests
           if (currentRequest !== requestId) return;
+
+          // Cancel CSS preparation
           css.cancel();
           pendingCss = null;
+
           throw e;
         });
       };

@@ -215,7 +215,7 @@
                      <i class="fa-solid fa-triangle-exclamation
                                fa-xl me-3 text-danger"
                         aria-hidden="true"></i>
-                     <p class="text-danger text-capitalize-first mb-0">
+                     <p class="text-danger mb-0">
                        {{ $root.lang.data[formUi.error.name] }}:
                        {{ $root.lang.data[formUi.error.key] }}
                      </p>
@@ -271,10 +271,11 @@
     }
   ])
   
+  
   // Bootstrap auto close navbar
   .directive('cmnBsAutoCloseNavbar', [
-    '$transitions',
-    function($transitions) {
+    '$injector',
+    function($injector) {
       return {
         restrict: 'A',
         link: function(scope, element) {
@@ -294,30 +295,54 @@
               bsCollapse.hide();
           };
 
-          // Close on successful state change
-          const deregisterTransition =
-            $transitions.onSuccess({}, closeNavbar);
+          // Close on successful state change (optional)
+          const deregisterTransition = $injector.has('$transitions')
+            ? $injector.get('$transitions').onSuccess({}, closeNavbar)
+            : null;
 
-          // Close on outside click
-          const outsideClick = (event) => {
-            if (navbar && !navbar.contains(event.target))
+          // Handle click
+          const handleClick = (event) => {
+
+            // Check elements
+            if (!navbar || !(event.target instanceof Element))
+              return;
+
+            // Close on outside click
+            if (!navbar.contains(event.target)) {
+              closeNavbar();
+              return;
+            }
+
+            // Ignore clicks outside the collapse content
+            if (!collapse.contains(event.target)) return;
+
+            // Ignore dropdown toggle
+            if (event.target.closest('[data-bs-toggle="dropdown"]'))
+              return;
+
+            // Get clicked interactive element
+            const target = event.target.closest('a, button, .dropdown-item');
+
+            // Close on menu item selection
+            if (target &&
+                !target.matches(':disabled, .disabled, [aria-disabled="true"]'))
               closeNavbar();
           };
 
           // Add listener
-          document.addEventListener('click', outsideClick);
+          document.addEventListener('click', handleClick);
 
           // Cleanup
           scope.$on('$destroy', () => {
-            document.removeEventListener('click', outsideClick);
-            deregisterTransition();
+            document.removeEventListener('click', handleClick);
+            deregisterTransition?.();
             bsCollapse.dispose();
           });
         }
       };
     }
   ])
-  
+
   // Language selection
   .directive('cmnLangSelection', [
     'util',
@@ -353,7 +378,7 @@
 				controller: langSelectionController,
 				template:`<li class="nav-item rounded dropdown dropdown-animation" 
                       ng-show="$root.lang.available && $root.lang.available.length > 1">
-                    <button class="nav-link dropdown-toggle text-capitalize-first
+                    <button class="nav-link dropdown-toggle text-capitalize
                                    d-flex align-items-center"
                             type="button"
                             data-bs-toggle="dropdown"
@@ -363,7 +388,7 @@
                            ng-src="{{imgPath}}{{$root.lang.available[$root.lang.index].img}}.png"
                            alt="flag"
                            height="22">
-                      <span class="d-inline-block text-capitalize-first me-1"
+                      <span class="d-inline-block text-capitalize me-1"
                             ng-attr-lang="{{ $root.lang.id }}">
                         {{ $root.lang.available[$root.lang.index].local_name }}
                       </span>
@@ -380,7 +405,7 @@
                                ng-src="{{imgPath}}{{x.img}}.png"
                                alt="flag"
                                height="22">
-                          <span class="d-inline-block text-capitalize-first"
+                          <span class="d-inline-block text-capitalize"
                                 ng-attr-lang="{{ x.id }}">
                             {{ x.name }}
                           </span>
@@ -448,11 +473,12 @@
                     <button class="nav-link"
                             type="button"
                             ng-click="methods.toggleTheme()">
-                      <i class="fa-solid me-1 me-md-0"
+                      <i class="fa-solid me-1 me-{{breakpoint}}-0"
                          ng-class="{'fa-sun text-warning': $root.theme === 'dark',
                                     'fa-moon': $root.theme === 'light'}">
                       </i>
-                      <span class="d-inline-block d-md-none text-capitalize-first">
+                      <span class="d-inline-block text-capitalize"
+                            ng-class="{'d-{{breakpoint}}-none': breakpoint}">
                         {{ $root.lang.data['appearance'] }}
                       </span>
                     </button>
@@ -464,12 +490,22 @@
 					return {
 						
 						// Pre-link
-						pre: (scope) => {
+						pre: (scope, iElement) => {
+
+              // Check local storige key
               if (!util.isObjectHasKey(scope, 'localStorageKey') ||
                   !util.isString(scope.localStorageKey) ||
                   scope.localStorageKey.trim() === '')
                     scope.localStorageKey = "theme";
               else  scope.localStorageKey = scope.localStorageKey.trim();
+
+              // Check navbar expand breaking point
+              const navbar = iElement[0].closest('.navbar');
+              if (navbar) {
+                      const regex = /\bnavbar-expand-(sm|md|lg|xl|xxl)\b/;
+                      const match = navbar?.className.match(regex);
+                      scope.breakpoint = match ? match[1] : null;
+              } else  scope.breakpoint = null;
 						}
 					};
 				}
