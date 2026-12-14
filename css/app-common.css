@@ -1,6 +1,5 @@
 *:not(input):not(textarea) {
 		user-select:none !important;
-	outline-style:none !important;
 }
 html[dir="rtl"] input[type="email"],
 html[dir="rtl"] input[type="tel"] {

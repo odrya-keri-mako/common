@@ -1570,8 +1570,10 @@
             if (destroyed) return;
             destroyed = true;
 
-            media?.removeEventListener('change', update);
-            element.removeClass('cmn-bs-navbar-overlay');
+            document.removeEventListener('click', handleClick);
+            deregisterTransition?.();
+            bsCollapse.dispose();
+
             element.off('$destroy', cleanup);
             offDestroy();
           };
