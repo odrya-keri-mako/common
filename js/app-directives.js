@@ -711,6 +711,76 @@
     }
   ])
 
+  // Bootstrap navbar overlay
+  .directive('cmnBsNavbarOverlay', [
+    function() {
+      return {
+        restrict: 'A',
+        link: function(scope, element) {
+
+          // Get navbar
+          const navbar = element[0].closest('.navbar');
+          if (!navbar) return;
+
+          // Always expanded navbar
+          if (navbar.classList.contains('navbar-expand'))
+            return;
+
+          // Bootstrap breakpoints
+          const breakpoints = {
+            sm:   576,
+            md:   768,
+            lg:   992,
+            xl:  1200,
+            xxl: 1400
+          };
+
+          // Get navbar breakpoint
+          const breakpoint = Object.keys(breakpoints).find(key =>
+            navbar.classList.contains(`navbar-expand-${key}`)
+          );
+
+          // Create media query
+          const media = breakpoint
+            ? window.matchMedia(
+                `(min-width: ${breakpoints[breakpoint]}px)`
+              )
+            : null;
+
+          // Set overlay class
+          const update = () => {
+            element.toggleClass(
+              'cmn-bs-navbar-overlay',
+              !media || !media.matches
+            );
+          };
+
+          // Initialize
+          update();
+
+          // Watch breakpoint changes
+          media?.addEventListener('change', update);
+
+          // Cleanup
+          let destroyed = false;
+
+          const cleanup = () => {
+            if (destroyed) return;
+            destroyed = true;
+
+            media?.removeEventListener('change', update);
+            element.removeClass('cmn-bs-navbar-overlay');
+            element.off('$destroy', cleanup);
+            offDestroy();
+          };
+
+          const offDestroy = scope.$on('$destroy', cleanup);
+          element.on('$destroy', cleanup);
+        }
+      };
+    }
+  ])
+
   // Language selection
   .directive('cmnLangSelection', [
     'util',
