@@ -244,6 +244,162 @@
     })
   ])
 
+  // Clear icon
+  .directive('cmnFormClearIcon', [
+    '$timeout',
+    ($timeout) => ({
+      restrict: 'A',
+      require: 'ngModel',
+      scope: false,
+      link: (scope, iElement, iAttrs, ngModel) => {
+
+        // Get elements
+        const input = iElement[0];
+        const parentEl = iElement.parent();
+
+        if (!parentEl.length) return;
+
+        // Ignore unsupported input types
+        if (['radio', 'checkbox', 'file'].includes(input.type))
+          return;
+
+        // Get icon position
+        let insetInlineEnd = 35;
+        const offset = Number(iAttrs.cmnFormClearIcon);
+
+        if (iAttrs.cmnFormClearIcon?.trim() &&
+            Number.isFinite(offset) && offset >= 0)
+          insetInlineEnd = offset;
+
+        // Create clear icon
+        const icon = angular.element(
+          `<i class="cmn-form-clear-icon fa-solid fa-x
+                     fa-2xs text-primary position-absolute
+                     cursor-pointer d-none"
+              style="inset-inline-end:${insetInlineEnd}px;">
+          </i>`
+        );
+
+        // Set parent position and append icon
+        parentEl.addClass('position-relative');
+        parentEl.append(icon);
+
+        // Watch input value and availability
+        const unwatch = scope.$watch(
+          () => !ngModel.$isEmpty(ngModel.$viewValue) &&
+                !input.matches(':disabled') &&
+                !input.readOnly,
+          (show) => icon.toggleClass('d-none', !show)
+        );
+
+        let timer = null;
+
+        // Clear input value
+        const clearInput = (event) => {
+          event.preventDefault();
+
+          if (input.matches(':disabled') || input.readOnly)
+            return;
+
+          if (timer) $timeout.cancel(timer);
+
+          timer = $timeout(() => {
+            timer = null;
+
+            // Cancel pending changes
+            ngModel.$rollbackViewValue();
+
+            // Clear input value
+            ngModel.$setViewValue(null);
+            ngModel.$commitViewValue();
+            ngModel.$render();
+
+            // Set focus
+            input.focus({ preventScroll: true });
+
+            // Reset input state
+            ngModel.$setPristine();
+            ngModel.$setUntouched();
+          });
+        };
+
+        // Add listener
+        icon.on('click', clearInput);
+
+        // Cleanup
+        let destroyed = false;
+
+        const cleanup = () => {
+          if (destroyed) return;
+          destroyed = true;
+
+          if (timer) $timeout.cancel(timer);
+
+          unwatch();
+          icon.off('click', clearInput);
+          icon.remove();
+
+          iElement.off('$destroy', cleanup);
+          offDestroy();
+        };
+
+        const offDestroy = scope.$on('$destroy', cleanup);
+        iElement.on('$destroy', cleanup);
+      }
+    })
+  ])
+
+  // Show input valid
+  .directive('cmnFormShowInputValid', [
+    () => ({
+      restrict: 'A',
+      require: 'ngModel',
+      scope: false,
+      link: (scope, iElement, iAttrs, ngModel) => {
+
+        // Create icon
+        const icon = angular.element(
+          `<i class="cmn-form-show-input-valid fa-solid fa-check 
+                     position-relative text-success ms-2 flex-shrink-0 invisible"></i>`
+        );
+
+        // Check if it is part of an input group
+        const parentEl = iElement.parent();
+        const targetEl = parentEl.hasClass('input-group') ? parentEl : iElement;
+
+        // Add icon
+        targetEl.after(icon);
+
+        // Watch input validity
+        const unwatch = scope.$watch(
+                // Check icon allways invisible
+          () => iAttrs.cmnFormShowInputValid !== 'true' &&
+                ngModel.$valid === true &&
+                !iElement[0].matches(':disabled'),
+          (isValid) => {
+            icon.toggleClass('invisible', !isValid);
+          }
+        );
+
+        // Cleanup
+        let destroyed = false;
+
+        const cleanup = () => {
+          if (destroyed) return;
+          destroyed = true;
+
+          unwatch();
+          icon.remove();
+          iElement.off('$destroy', cleanup);
+          offDestroy();
+        };
+
+        const offDestroy = scope.$on('$destroy', cleanup);
+        iElement.on('$destroy', cleanup);
+      }
+    })
+  ])
+
   // Bootstrap language tooltip
   .directive('cmnBsLangTooltip', [
     function() {
@@ -270,7 +426,6 @@
       };
     }
   ])
-  
   
   // Bootstrap auto close navbar
   .directive('cmnBsAutoCloseNavbar', [

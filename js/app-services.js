@@ -24,6 +24,28 @@
                                   !isNaN(Number(checkedVar))),
     		isString: checkedVar => 	util.getType(checkedVar) === 'string',
     		isDate: checkedVar =>	util.getType(checkedVar) === 'date',
+        dateToStr: (date) => {
+          if (!util.isDate(date) || isNaN(date.getTime())) return '';
+          const year = String(date.getFullYear()).padStart(4, '0');
+          const month = String(date.getMonth() + 1).padStart(2, '0');
+          const day   = String(date.getDate()).padStart(2, '0');
+          return `${year}-${month}-${day}`;
+        },
+        strToDate: (str) => {
+
+          if (!util.isString(str) ||
+              !/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
+
+          const [year, month, day] = str.split('-').map(Number);
+
+          // Create date in local time
+          const date = new Date(0);
+          date.setFullYear(year, month - 1, day);
+          date.setHours(0, 0, 0, 0);
+
+          // Check date validity
+          return util.dateToStr(date) === str ? date : null;
+        },
     		isArray: checkedVar =>	util.getType(checkedVar) === 'array',
         isObject: checkedVar =>	util.getType(checkedVar) === 'object',
         isFunction: checkedVar =>	util.getType(checkedVar) === 'function',

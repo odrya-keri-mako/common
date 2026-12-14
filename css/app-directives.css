@@ -1,4 +1,6 @@
-/* Common form error display */
+.cursor-pointer {
+  cursor: pointer;
+}
 cmn-form-error {
   display: block;
 }
