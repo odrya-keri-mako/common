@@ -96,6 +96,11 @@
             return form.$valid === true;
           };
 
+          // Check the submit button is disabled
+          api.isSubmitDisabled = () =>
+            !!form.$pending ||
+             (form.$invalid === true && mode !== 'submitted');
+
           // Focus first invalid, first empty or first available field
           api.focus = (scroll = true, extraIgnored = []) =>
             formUtil.setFocus(formElement, extraIgnored, scroll);
