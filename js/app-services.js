@@ -224,6 +224,28 @@
         return fields.some(x => !!getControl(x)?.$touched);
       };
 
+      // Touched state used only for validation display
+      const uiTouched = new WeakSet();
+
+      const markUiTouched = (el) => {
+        const ctrl = getControl(el);
+        if (ctrl) uiTouched.add(ctrl);
+      };
+
+      const isUiTouched = (el) => {
+        if (!el) return false;
+        const fields = el.type === 'radio' ? getRadioGroup(el) : [el];
+        return fields.some(x => uiTouched.has(getControl(x)));
+      };
+
+      // Reset a single input controller
+      const resetInputState = (ctrl) => {
+        if (!ctrl) return;
+        uiTouched.delete(ctrl);
+        ctrl.$setPristine();
+        ctrl.$setUntouched();
+      };
+
       // Get language error key (does not translate the message)
       const getErrorKey = (el, ctrl = getControl(el)) => {
         if (!ctrl?.$invalid) return null;
@@ -236,18 +258,20 @@
       };
 
       // Get first invalid AngularJS field (touched only by default)
-      const getFirstInvalid = (form, touchedOnly = true) => {
+      const getFirstInvalid = (form, touchedOnly = true,
+                               touchedTest = isTouched) => {
         // Prefer visible fields, but do not hide validation errors
         // merely because a control cannot currently receive focus.
         const visible = getFields(form);
         const fields = [...visible, ...getControls(form).filter(el =>
-          !visible.includes(el) && !['submit', 'reset', 'button', 'image'].includes(el.type))];
+          !visible.includes(el) && 
+          !['submit', 'reset', 'button', 'image'].includes(el.type))];
 
         for (const el of fields) {
           if (!el.name) continue;
 
           const ctrl = getControl(el);
-          if (!ctrl?.$invalid || (touchedOnly && !isTouched(el))) continue;
+          if (!ctrl?.$invalid || (touchedOnly && !touchedTest(el))) continue;
 
           return { element: el, key: getErrorKey(el, ctrl) };
         }
@@ -279,17 +303,21 @@
 
       // Reset field validation display, including all same-name controls
       const resetFieldState = (form, name) => {
-        getNamedFields(form, name).forEach(el => {
-          const ctrl = getControl(el);
-          if (!ctrl) return;
-          ctrl.$setPristine();
-          ctrl.$setUntouched();
-        });
+        // getNamedFields(form, name).forEach(el => {
+        //   const ctrl = getControl(el);
+        //   if (!ctrl) return;
+        //   ctrl.$setPristine();
+        //   ctrl.$setUntouched();
+        // });
+        getNamedFields(form, name).forEach(el =>
+                resetInputState(getControl(el)));
       };
 
       // Reset form state (does not change model values)
-      const resetFormState = (formCtrl) => {
+      const resetFormState = (formCtrl, formElement = null) => {
         if (!formCtrl) return;
+        getControls(formElement).forEach(el =>
+            uiTouched.delete(getControl(el)));
         formCtrl.$setPristine();
         formCtrl.$setUntouched();
       };
@@ -303,6 +331,9 @@
         isEmpty,
         isInvalid,
         isTouched,
+        markUiTouched,
+        isUiTouched,
+        resetInputState,
         getErrorKey,
         getFirstInvalid,
         focusElement,

@@ -117,7 +117,7 @@
           // Reset validation state without changing model values
           api.resetFieldState = (name) =>
             formUtil.resetFieldState(formElement, name);
-          api.resetFormState = () => formUtil.resetFormState(form);
+          api.resetFormState = () => formUtil.resetFormState(form, formElement);
 
           // Decide when validation errors may be shown
           const shouldShow = (el) => {
@@ -125,7 +125,7 @@
               case 'always':    return true;
               case 'never':     return false;
               case 'submitted': return form.$submitted;
-              case 'touched':   return formUtil.isTouched(el);
+              case 'touched':   return formUtil.isUiTouched(el);
               default:          return false;
             }
           };
@@ -136,9 +136,53 @@
             if (mode === 'submitted' && !form.$submitted)
               return null;
             return formUtil.getFirstInvalid(
-              formElement, mode === 'touched'
+              formElement, mode === 'touched', formUtil.isUiTouched
             );
           };
+
+          // Allow a new UI touched state only for internal clicks or TAB
+          let leavingField = null;
+          let intentTimer = null;
+
+          const clearIntent = () => {
+            leavingField = null;
+            clearTimeout(intentTimer);
+            intentTimer = null;
+          };
+
+          const rememberIntent = (allowed) => {
+            clearIntent();
+            const el = document.activeElement;
+            if (!allowed || !formElement.contains(el) ||
+                !formUtil.getControl(el)) return;
+
+            leavingField = el;
+            intentTimer = setTimeout(clearIntent, 0);
+          };
+
+          const onPointer = (event) => {
+            rememberIntent(event.button === 0 &&
+                           formElement.contains(event.target));
+          };
+
+          const onKey = (event) => {
+            rememberIntent(event.key === 'Tab');
+          };
+
+          const onFocusOut = (event) => {
+            if (event.target !== leavingField) return;
+            clearIntent();
+
+            formUtil.markUiTouched(event.target);
+            scope.$evalAsync(angular.noop);
+          };
+
+          // Capture the interaction before the browser changes focus
+          document.addEventListener('pointerdown', onPointer, true);
+          document.addEventListener('mousedown', onPointer, true);
+          document.addEventListener('click', onPointer, true);
+          document.addEventListener('keydown', onKey, true);
+          formElement.addEventListener('focusout', onFocusOut);
 
           // Watch the first error; compare only stable values
           const unwatch = scope.$watchCollection(
@@ -173,6 +217,7 @@
           const onHide = (event) => {
             if (event.target === modal) cancelFocus();
           };
+          
           if (autofocus) {
             if (modal) {
               modal.addEventListener('shown.bs.modal', onShown);
@@ -187,6 +232,12 @@
             if (destroyed) return;
             destroyed = true;
             cancelFocus();
+            clearIntent();
+            document.removeEventListener('pointerdown', onPointer, true);
+            document.removeEventListener('mousedown', onPointer, true);
+            document.removeEventListener('click', onPointer, true);
+            document.removeEventListener('keydown', onKey, true);
+            formElement.removeEventListener('focusout', onFocusOut);
             unwatch();
             modal?.removeEventListener('shown.bs.modal', onShown);
             modal?.removeEventListener('hide.bs.modal', onHide);
@@ -247,7 +298,8 @@
   // Clear icon
   .directive('cmnFormClearIcon', [
     '$timeout',
-    ($timeout) => ({
+    'formUtil',
+    ($timeout, formUtil) => ({
       restrict: 'A',
       require: 'ngModel',
       scope: false,
@@ -318,8 +370,7 @@
             input.focus({ preventScroll: true });
 
             // Reset input state
-            ngModel.$setPristine();
-            ngModel.$setUntouched();
+            formUtil.resetInputState(ngModel);
           });
         };
 
