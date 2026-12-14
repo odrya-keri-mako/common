@@ -303,12 +303,6 @@
 
       // Reset field validation display, including all same-name controls
       const resetFieldState = (form, name) => {
-        // getNamedFields(form, name).forEach(el => {
-        //   const ctrl = getControl(el);
-        //   if (!ctrl) return;
-        //   ctrl.$setPristine();
-        //   ctrl.$setUntouched();
-        // });
         getNamedFields(form, name).forEach(el =>
                 resetInputState(getControl(el)));
       };
