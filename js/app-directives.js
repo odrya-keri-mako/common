@@ -451,6 +451,163 @@
     })
   ])
 
+  // Radio group clear and valid icons
+  .directive('cmnFormRadioIcons', [
+    '$timeout',
+    'formUtil',
+    ($timeout, formUtil) => ({
+      restrict: 'A',
+      require: '^^cmnForm',
+      scope: false,
+      link: (scope, iElement, iAttrs, formUi) => {
+
+        // Get form and radio group name
+        const form = iElement[0].closest('form');
+        const name = iAttrs.cmnFormRadioIcons;
+
+        if (!form || !name) return;
+
+        // Get radio group
+        const getRadios = () =>
+          formUtil.getNamedFields(form, name)
+                  .filter(el => el.type === 'radio');
+
+        // Get selected and enabled radio
+        const getSelected = () =>
+          getRadios().find(el =>
+            el.checked && !el.matches(':disabled'));
+
+        // Create clear icon
+        const clearIcon = angular.element(
+          `<i class="fa-solid fa-x fa-2xs text-primary
+                     position-absolute cursor-pointer d-none"
+              style="top:10px"></i>`
+        );
+
+        // Create valid icon
+        const validIcon = angular.element(
+          `<i class="fa-solid fa-check text-success
+                     ms-5 flex-shrink-0 invisible"></i>`
+        );
+
+        // Add icons
+        iElement.addClass('position-relative');
+        iElement.append(clearIcon);
+        iElement.append(validIcon);
+
+        // Watch radio group state
+        const unwatch = scope.$watchCollection(
+          () => {
+            const radios = getRadios();
+
+            return [
+              !!getSelected(),
+              radios.length > 0 &&
+              radios.every(el =>
+                formUtil.getControl(el)?.$valid === true)
+            ];
+          },
+          ([canClear, isValid]) => {
+            clearIcon.toggleClass('d-none', !canClear);
+            validIcon.toggleClass('invisible', !isValid);
+          }
+        );
+
+        let timer = null;
+
+        // Clear radio group
+        const clearRadio = (event) => {
+          event.preventDefault();
+
+          if (timer) $timeout.cancel(timer);
+
+          timer = $timeout(() => {
+            timer = null;
+
+            const ctrl = formUtil.getControl(getSelected());
+            if (!ctrl) return;
+
+            // Cancel pending changes
+            getRadios().forEach(el =>
+              formUtil.getControl(el)?.$rollbackViewValue());
+
+            // Clear model value
+            ctrl.$setViewValue(null);
+            ctrl.$commitViewValue();
+            ctrl.$render();
+
+            // Set focus and reset group state
+            formUi.focusField(name, false);
+            formUi.resetFieldState(name);
+          });
+        };
+
+        // Add listener
+        clearIcon.on('click', clearRadio);
+
+        // Cleanup
+        let destroyed = false;
+
+        const cleanup = () => {
+          if (destroyed) return;
+          destroyed = true;
+
+          if (timer) $timeout.cancel(timer);
+
+          unwatch();
+          clearIcon.off('click', clearRadio);
+          clearIcon.remove();
+          validIcon.remove();
+
+          iElement.off('$destroy', cleanup);
+          offDestroy();
+        };
+
+        const offDestroy = scope.$on('$destroy', cleanup);
+        iElement.on('$destroy', cleanup);
+      }
+    })
+  ])
+
+  // Show input invalid
+  .directive('cmnFormShowInputInvalid', [
+    () => ({
+      restrict: 'A',
+      require: '^^cmnForm',
+      scope: false,
+      link: (scope, iElement, iAttrs, formUi) => {
+
+        // Watch input validation display
+        const unwatch = scope.$watch(
+          () => {
+            const name = iAttrs.cmnFormShowInputInvalid ||
+                        iElement[0].name;
+
+            return !!(name && formUi.isFieldInvalid?.(name));
+          },
+          (isInvalid) => {
+            iElement.toggleClass('border-danger', isInvalid);
+          }
+        );
+
+        // Cleanup
+        let destroyed = false;
+
+        const cleanup = () => {
+          if (destroyed) return;
+          destroyed = true;
+
+          unwatch();
+          iElement.off('$destroy', cleanup);
+          offDestroy();
+        };
+
+        const offDestroy = scope.$on('$destroy', cleanup);
+        iElement.on('$destroy', cleanup);
+      }
+    })
+  ])
+
   // Bootstrap language tooltip
   .directive('cmnBsLangTooltip', [
     function() {
